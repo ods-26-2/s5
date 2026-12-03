@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:ods:s5:ods.s5.metrics.query",
   "title": "ods.s5.metrics.query",
-  "description": "Consulta da série histórica de métricas, enviada pelas aplicações ao S5. Perfil CMD. Versão 1.1: profile e timezone, opcionais, pedem também o perfil de atividade (horário de pico). Regras que o schema não expressa, verificadas pelo S5: o período tem no máximo 1000 janelas da granularidade (PERIOD_TOO_LONG), period_start_at é anterior a period_end_at e timezone é um fuso IANA conhecido (INVALID_QUERY).",
+  "description": "Consulta da série histórica de métricas, enviada pelas aplicações ao S5. Perfil CMD. Versão 1.1: profile e timezone, opcionais, pedem também o perfil de atividade (horário de pico). Versão 1.2: metric PIECE, a contagem das detecções de peças do I8 (ods.i8.piece_analysis), filtrável por source_id, result e defect_class; esses filtros só valem em PIECE, e zone_id, event_type e class não valem nela. Regras que o schema não expressa, verificadas pelo S5: o período tem no máximo 1000 janelas da granularidade (PERIOD_TOO_LONG), period_start_at é anterior a period_end_at e timezone é um fuso IANA conhecido (INVALID_QUERY).",
   "allOf": [
     {
       "$ref": "urn:ods:s5:defs#/$defs/cmd"
@@ -30,7 +30,8 @@
         "metric": {
           "enum": [
             "ZONE",
-            "EVENT"
+            "EVENT",
+            "PIECE"
           ]
         },
         "zone_id": {
@@ -41,6 +42,15 @@
           "pattern": "^[A-Z][A-Z0-9_]*$"
         },
         "class": {
+          "$ref": "urn:ods:s5:defs#/$defs/nonEmptyString"
+        },
+        "source_id": {
+          "$ref": "urn:ods:s5:defs#/$defs/nonEmptyString"
+        },
+        "result": {
+          "$ref": "urn:ods:s5:defs#/$defs/pieceResult"
+        },
+        "defect_class": {
           "$ref": "urn:ods:s5:defs#/$defs/nonEmptyString"
         },
         "period_start_at": {
@@ -100,6 +110,71 @@
                   "15m",
                   "1h"
                 ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "metric": {
+                "const": "PIECE"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "zone_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "event_type"
+                  ]
+                },
+                {
+                  "required": [
+                    "class"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "source_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "result"
+                  ]
+                },
+                {
+                  "required": [
+                    "defect_class"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "defect_class"
+            ]
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "const": "NON_CONFORMING"
               }
             }
           }

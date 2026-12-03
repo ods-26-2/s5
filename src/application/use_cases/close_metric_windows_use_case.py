@@ -27,6 +27,9 @@ class CloseMetricWindowsUseCase:
     disparo anterior, persiste as métricas e publica ods.s5.zone_metrics (uma por zona
     conhecida) e ods.s5.event_metrics (uma por tipo de evento com ocorrência).
 
+    As contagens de peças do I8 (ods.i8.piece_analysis) são só persistidas, para a consulta
+    PIECE; nenhuma aplicação assina um tópico de métricas de peças, então nada é publicado.
+
     O relógio depende do modo da sessão corrente: em LIVE é o relógio de parede (`now`);
     em REPLAY é o watermark de captura da gravação, porque o tempo de captura reproduzido
     não acompanha a parede e pode até voltar (SEEK, LOOP). Uma janela só fecha
@@ -91,6 +94,7 @@ class CloseMetricWindowsUseCase:
             for window in closed_windows(granularity, self._closed_until, until):
                 published += self._close_zone_window(granularity, window, session.session_id, session.mode)
                 published += self._close_event_window(granularity, window, session.session_id, session.mode)
+                self._close_piece_window(granularity, window, session.session_id, session.mode)
 
         self._persist_presence(session.session_id, until)
         self._closed_until = until
@@ -163,6 +167,12 @@ class CloseMetricWindowsUseCase:
                 )
             )
         return messages
+
+    def _close_piece_window(
+        self, granularity: str, window: TimeWindow, session_id: str, mode: str
+    ) -> None:
+        for metric in self._buffer.pieces.aggregate(window):
+            self._repository.save_piece_metric(metric, granularity, mode=mode, session_id=session_id)
 
     def _publish(
         self, schema: str, payload: dict, captured_at: datetime, session_id: str, **context: str | None

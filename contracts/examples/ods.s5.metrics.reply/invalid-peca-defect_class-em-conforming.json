@@ -1,0 +1,23 @@
+{
+  "message_type": "reply",
+  "message_id": "3f4a5b6c-7d8e-4f9a-9b0c-1d2e3f4a5b6c",
+  "schema": "ods.s5.metrics.reply",
+  "schema_version": "1.2",
+  "producer": "S5",
+  "published_at": "2026-12-02T15:00:00.120Z",
+  "correlation_id": "8a9b0c1d-2e3f-4a5b-8c6d-7e8f9a0b1c2d",
+  "payload": {
+    "status": "OK",
+    "series": [
+      {
+        "source_id": "cam-linha1",
+        "result": "CONFORMING",
+        "defect_class": "AMASSADO",
+        "window_start_at": "2026-12-02T14:00:00.000Z",
+        "window_end_at": "2026-12-02T14:15:00.000Z",
+        "granularity": "15m",
+        "count": 412
+      }
+    ]
+  }
+}

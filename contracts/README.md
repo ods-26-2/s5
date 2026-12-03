@@ -36,9 +36,15 @@ Segue a regra 8 da seção 2. Campo novo entra como opcional e sobe o MINOR (`1.
 
 ## Versões
 
-Todos os contratos estão na 1.0, exceto `ods.s5.metrics.query` e `ods.s5.metrics.reply`, na **1.1**: a consulta ganhou `profile` e `timezone`, e a reply, `profile`, com o perfil de atividade (horário de pico). Os campos são opcionais, então quem usa a 1.0 continua funcionando (regra 8). O S5 publica `ods.s5.metrics.reply` com `schema_version` `1.1`.
+Todos os contratos estão na 1.0, exceto `ods.s5.metrics.query` e `ods.s5.metrics.reply`, na **1.2**:
+
+- **1.1:** a consulta ganhou `profile` e `timezone`, e a reply, `profile`, com o perfil de atividade (horário de pico).
+- **1.2:** a consulta ganhou `metric` `PIECE`, com os filtros `source_id`, `result` e `defect_class`, para contar as detecções de peças do I8 (`ods.i8.piece_analysis`). A reply ganhou os itens de série de peças (`pieceMetricsPayload`) e, no perfil, buckets com `bucket`, `windows` e `count`. Os filtros de `PIECE` não valem em `ZONE` nem em `EVENT`, e `zone_id`, `event_type` e `class` não valem em `PIECE`.
+
+Os campos e valores novos são opcionais, então quem usa a 1.0 ou a 1.1 continua funcionando (regra 8). O S5 publica `ods.s5.metrics.reply` com `schema_version` `1.2`.
 
 ## Divergências da Especificação 1.0
 
 - `profile` e `timezone` em `ods.s5.metrics.query` não estão na especificação; o S5 é dono do payload (seção 6), e a mudança é compatível.
+- `metric` `PIECE` e o consumo de `ods.i8.piece_analysis` não estão na especificação; foram combinados com o I8 (contrato em `docs/contratos/ods.i8.piece_analysis.md` do repositório do I8).
 - `GRID_TOO_LARGE` em `ods.s5.heatmap.reply` não está na lista de erros da especificação. Foi proposto ao TRA-1 para a 1.1, enquanto não há onde guardar o arquivo de `heatmap_uri`.

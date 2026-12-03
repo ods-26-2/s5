@@ -4,6 +4,7 @@ from datetime import datetime, timezone, tzinfo
 
 from src.domain.entities.event_metric import EventMetric
 from src.domain.entities.occupancy_metric import OccupancyMetric
+from src.domain.entities.piece_metric import PieceMetric
 
 HOUR_OF_DAY = "HOUR_OF_DAY"
 DAY_OF_WEEK = "DAY_OF_WEEK"
@@ -15,7 +16,8 @@ PROFILES = (HOUR_OF_DAY, DAY_OF_WEEK, DAY_OF_MONTH)
 class ProfileBucket:
     """Uma hora do dia (0–23), dia da semana (1 = segunda … 7 = domingo, ISO 8601) ou dia do
     mês (1–31), somando todas as janelas da série que começam nele. `total` é a soma de
-    entradas (métricas por zona) ou de eventos (métricas por tipo de evento)."""
+    entradas (métricas por zona), de eventos (métricas por tipo de evento) ou de detecções
+    (métricas de peças)."""
 
     bucket: int
     windows: int
@@ -64,6 +66,20 @@ def event_profile(metrics: list[EventMetric], by: str, zone: tzinfo) -> list[Pro
             windows=len({m.window.start_time for m in group}),
             total=sum(m.count for m in group),
             uncertain=sum(m.uncertain_count for m in group),
+        )
+        for bucket, group in sorted(groups.items())
+    ]
+
+
+def piece_profile(metrics: list[PieceMetric], by: str, zone: tzinfo) -> list[ProfileBucket]:
+    groups: dict[int, list[PieceMetric]] = defaultdict(list)
+    for metric in metrics:
+        groups[bucket_of(metric.window.start_time, by, zone)].append(metric)
+    return [
+        ProfileBucket(
+            bucket=bucket,
+            windows=len({m.window.start_time for m in group}),
+            total=sum(m.count for m in group),
         )
         for bucket, group in sorted(groups.items())
     ]

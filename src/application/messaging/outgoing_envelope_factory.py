@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 PRODUCER = "S5"
 SCHEMA_VERSION = "1.0"
 # Contratos que já passaram para uma versão MINOR nova (regra 8: só campos opcionais).
-SCHEMA_VERSIONS = {"ods.s5.metrics.reply": "1.1"}
+SCHEMA_VERSIONS = {"ods.s5.metrics.reply": "1.2"}
 
 
 def format_utc(instant: datetime) -> str:

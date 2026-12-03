@@ -9,6 +9,7 @@ from src.application.parsers.envelope_parser import (
     parse_envelope,
     parse_utc_timestamp,
 )
+from src.domain.entities.piece_detection import PieceDetection
 from src.domain.entities.position_sample import PositionSample, TrackPosition
 from src.domain.entities.qualified_event import QualifiedEvent
 from src.domain.entities.replay_state import ReplayState
@@ -32,10 +33,17 @@ ENTITY_SCHEMA = "ods.s2.entity"
 FUSED_SOURCE_ID = "S2"
 SESSION_STARTED_SCHEMA = "ods.session.started"
 REPLAY_STATE_SCHEMA = "ods.p6.replay.state"
+PIECE_ANALYSIS_SCHEMA = "ods.i8.piece_analysis"
 SUPPORTED_MAJOR_VERSION = 1
 
 DomainMessage = (
-    ZoneTransition | ZoneOccupancySample | PositionSample | QualifiedEvent | SessionStart | ReplayState
+    ZoneTransition
+    | ZoneOccupancySample
+    | PositionSample
+    | QualifiedEvent
+    | SessionStart
+    | ReplayState
+    | PieceDetection
 )
 
 
@@ -66,6 +74,7 @@ class IngestEnvelopeUseCase:
             ENTITY_SCHEMA: self._parse_entities,
             SESSION_STARTED_SCHEMA: self._parse_session_started,
             REPLAY_STATE_SCHEMA: self._parse_replay_state,
+            PIECE_ANALYSIS_SCHEMA: self._parse_piece_analysis,
         }
         self._profile_fields = {
             ZONE_TRANSITION_SCHEMA: EV_SINAL_FIELDS,
@@ -75,6 +84,7 @@ class IngestEnvelopeUseCase:
             ENTITY_SCHEMA: EV_SINAL_ENTITY_FIELDS,
             SESSION_STARTED_SCHEMA: EV_SINAL_SESSION_FIELDS,
             REPLAY_STATE_SCHEMA: EV_SINAL_SESSION_FIELDS,
+            PIECE_ANALYSIS_SCHEMA: EV_SINAL_FIELDS,
         }
 
     @property
@@ -225,6 +235,24 @@ class IngestEnvelopeUseCase:
             duration_ms=payload["duration_ms"],
             speed_factor=payload["speed_factor"],
             loop=payload["loop"],
+        )
+
+    @staticmethod
+    def _parse_piece_analysis(envelope: Envelope) -> PieceDetection:
+        """Só result e defect_class viram métrica; bbox, confidence e similarity não
+        entram na contagem e não são conferidos aqui."""
+        payload = envelope.payload
+        frame_index = payload["frame_index"]
+        if not isinstance(frame_index, int) or isinstance(frame_index, bool):
+            raise TypeError("frame_index deve ser inteiro.")
+        return PieceDetection(
+            source_id=envelope.source_id,
+            session_id=envelope.session_id,
+            observed_at=envelope.captured_at,
+            frame_index=frame_index,
+            detection_id=str(payload["detection_id"]),
+            result=payload["result"],
+            defect_class=payload.get("defect_class"),
         )
 
 

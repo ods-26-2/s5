@@ -1,6 +1,7 @@
 from src.application.messaging.outgoing_envelope_factory import format_utc
 from src.domain.entities.event_metric import EventMetric
 from src.domain.entities.occupancy_metric import OccupancyMetric
+from src.domain.entities.piece_metric import PieceMetric
 from src.domain.value_objects.time_window import TimeWindow
 
 
@@ -40,4 +41,15 @@ def event_metrics_payload(metric: EventMetric, granularity: str) -> dict:
     payload["uncertain_count"] = metric.uncertain_count
     if metric.duration_avg_ms is not None:
         payload["duration_avg_ms"] = metric.duration_avg_ms
+    return payload
+
+
+def piece_metrics_payload(metric: PieceMetric, granularity: str) -> dict:
+    """Item da série PIECE de ods.s5.metrics.query: detecções do I8 por câmera, resultado e
+    defeito (defect_class só em NON_CONFORMING)."""
+    payload = {"source_id": metric.source_id, "result": metric.result}
+    if metric.defect_class is not None:
+        payload["defect_class"] = metric.defect_class
+    payload.update(_window_fields(metric.window, granularity))
+    payload["count"] = metric.count
     return payload

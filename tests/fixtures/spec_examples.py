@@ -214,6 +214,32 @@ _REPLAY_STATE = {
 }
 
 
+# ods.i8.piece_analysis, como o I8 descreveu (docs/contratos/ods.i8.piece_analysis.md do
+# repositório do I8): uma detecção do I1 em um quadro, analisada pelo I8.
+_PIECE_ANALYSIS = {
+    "message_type": "event",
+    "message_id": "4a5b6c7d-8e9f-4a0b-8c1d-2e3f4a5b6c7d",
+    "schema": "ods.i8.piece_analysis",
+    "schema_version": "1.0",
+    "producer": "I8",
+    "published_at": "2026-09-23T14:29:59.850Z",
+    "captured_at": "2026-09-23T14:29:59.796Z",
+    "source_id": "cam-linha1",
+    "session_id": SESSION_ID,
+    "sequence": 87,
+    "artifact_version": "defects-a1-1.0.0",
+    "payload": {
+        "frame_index": 5120,
+        "detection_id": "d-3",
+        "bbox": [120, 80, 260, 210],
+        "result": "NON_CONFORMING",
+        "defect_class": "AMASSADO",
+        "taxonomy_version": "defects-a1-1.0.0",
+        "confidence": 0.91,
+        "similarity": 0.34,
+    },
+}
+
 def zone_transition_exit() -> dict:
     return copy.deepcopy(_ZONE_TRANSITION_EXIT)
 
@@ -258,3 +284,28 @@ def heatmap_query() -> dict:
 
 def entity() -> dict:
     return copy.deepcopy(_ENTITY)
+
+
+def piece_analysis(
+    message_id: str | None = None,
+    result: str = "NON_CONFORMING",
+    defect_class: str | None = "AMASSADO",
+    captured_at: str | None = None,
+    source_id: str | None = None,
+) -> dict:
+    """Uma detecção do I8; sem defect_class quando result não é NON_CONFORMING, como o I8
+    publica (a chave não vem, nem como null)."""
+    message = copy.deepcopy(_PIECE_ANALYSIS)
+    if message_id is not None:
+        message["message_id"] = message_id
+    if captured_at is not None:
+        message["captured_at"] = captured_at
+    if source_id is not None:
+        message["source_id"] = source_id
+    message["payload"]["result"] = result
+    if defect_class is None:
+        del message["payload"]["defect_class"]
+        del message["payload"]["taxonomy_version"]
+    else:
+        message["payload"]["defect_class"] = defect_class
+    return message

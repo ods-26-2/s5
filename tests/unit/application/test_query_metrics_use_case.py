@@ -161,3 +161,95 @@ def test_perfil_invalido_e_recusado(change):
     payload = metrics_query()["payload"]
     payload.update(change)
     assert _rejected_code(payload) == "INVALID_QUERY"
+
+
+def _piece_repository() -> FakeTimeSeriesRepository:
+    from src.domain.entities.piece_metric import PieceMetric
+
+    repository = FakeTimeSeriesRepository()
+    for hour in range(2):
+        window = TimeWindow(start_time=DAY + timedelta(hours=hour), end_time=DAY + timedelta(hours=hour + 1))
+        for source_id, result, defect_class, count in (
+            ("cam-linha1", "CONFORMING", None, 400),
+            ("cam-linha1", "NON_CONFORMING", "AMASSADO", 30 + hour),
+            ("cam-linha2", "UNCERTAIN", None, 5),
+        ):
+            repository.save_piece_metric(
+                PieceMetric(source_id=source_id, result=result, window=window, count=count, defect_class=defect_class),
+                "1h",
+            )
+    return repository
+
+
+def _piece_query(**filters) -> dict:
+    return {
+        "metric": "PIECE",
+        "period_start_at": "2026-09-22T00:00:00.000Z",
+        "period_end_at": "2026-09-22T02:00:00.000Z",
+        "granularity": "1h",
+        **filters,
+    }
+
+
+def test_piece_devolve_serie_por_camera_resultado_e_defeito():
+    reply = QueryMetricsUseCase(_piece_repository()).execute(_piece_query(source_id="cam-linha1"))
+
+    assert reply["series"][:2] == [
+        {
+            "source_id": "cam-linha1",
+            "result": "CONFORMING",
+            "window_start_at": "2026-09-22T00:00:00.000Z",
+            "window_end_at": "2026-09-22T01:00:00.000Z",
+            "granularity": "1h",
+            "count": 400,
+        },
+        {
+            "source_id": "cam-linha1",
+            "result": "NON_CONFORMING",
+            "defect_class": "AMASSADO",
+            "window_start_at": "2026-09-22T00:00:00.000Z",
+            "window_end_at": "2026-09-22T01:00:00.000Z",
+            "granularity": "1h",
+            "count": 30,
+        },
+    ]
+    assert len(reply["series"]) == 4
+
+
+def test_piece_filtra_por_resultado_e_defeito():
+    reply = QueryMetricsUseCase(_piece_repository()).execute(
+        _piece_query(result="NON_CONFORMING", defect_class="AMASSADO")
+    )
+    assert [item["count"] for item in reply["series"]] == [30, 31]
+
+
+def test_piece_com_perfil_soma_as_deteccoes_por_hora():
+    reply = QueryMetricsUseCase(_piece_repository()).execute(_piece_query(profile="HOUR_OF_DAY"))
+
+    assert reply["profile"]["buckets"] == [
+        {"bucket": 0, "windows": 1, "count": 435},
+        {"bucket": 1, "windows": 1, "count": 436},
+    ]
+    assert reply["profile"]["peak_bucket"] == 1
+
+
+def _piece_rejected_code(payload: dict) -> str:
+    with pytest.raises(QueryRejectedError) as error:
+        QueryMetricsUseCase(_piece_repository()).execute(payload)
+    return error.value.code
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        _piece_query(zone_id="galpao-solda"),
+        _piece_query(event_type="PPE_NON_COMPLIANT"),
+        _piece_query(**{"class": "person"}),
+        _piece_query(result="OK"),
+        _piece_query(result="CONFORMING", defect_class="AMASSADO"),
+        {**_piece_query(source_id="cam-linha1"), "metric": "EVENT"},
+        {**_piece_query(result="CONFORMING"), "metric": "ZONE"},
+    ],
+)
+def test_filtros_de_outra_metrica_sao_recusados(payload):
+    assert _piece_rejected_code(payload) == "INVALID_QUERY"

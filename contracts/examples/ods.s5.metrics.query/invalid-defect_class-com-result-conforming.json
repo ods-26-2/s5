@@ -1,0 +1,17 @@
+{
+  "message_type": "query",
+  "message_id": "0c1d2e3f-4a5b-4c6d-8e7f-8a9b0c1d2e3f",
+  "schema": "ods.s5.metrics.query",
+  "schema_version": "1.2",
+  "producer": "A1",
+  "target": "S5",
+  "published_at": "2026-12-02T15:00:00.000Z",
+  "payload": {
+    "metric": "PIECE",
+    "period_start_at": "2026-12-02T14:00:00.000Z",
+    "period_end_at": "2026-12-02T15:00:00.000Z",
+    "granularity": "15m",
+    "result": "CONFORMING",
+    "defect_class": "AMASSADO"
+  }
+}

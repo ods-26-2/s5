@@ -6,6 +6,7 @@ import duckdb
 
 from src.domain.entities.event_metric import EventMetric
 from src.domain.entities.occupancy_metric import OccupancyMetric
+from src.domain.entities.piece_metric import PieceMetric
 from src.domain.entities.session_start import LIVE
 from src.domain.services.presence_accumulator import PresenceKey
 from src.domain.repositories.i_time_series_repository import ITimeSeriesRepository
@@ -13,6 +14,7 @@ from src.domain.value_objects.time_window import TimeWindow
 
 
 PRESENCE_BUCKET = timedelta(minutes=1)
+METRIC_TABLES = ("occupancy_metrics", "event_metrics", "piece_metrics")
 
 
 def _utc_now() -> datetime:
@@ -20,8 +22,8 @@ def _utc_now() -> datetime:
 
 
 class DuckDBTimeSeriesRepository(ITimeSeriesRepository):
-    """Armazenamento analítico colunar (OLAP) das métricas por zona, por tipo de evento e
-    da presença por célula, com consultas SQL de séries temporais.
+    """Armazenamento analítico colunar (OLAP) das métricas por zona, por tipo de evento, de
+    peças analisadas pelo I8 e da presença por célula, com consultas SQL de séries temporais.
 
     Toda linha guarda stored_at, o instante UTC em que foi gravada. É por ele que os dados
     de replay expiram, já que o tempo de captura deles é o da gravação reproduzida.
@@ -78,6 +80,22 @@ class DuckDBTimeSeriesRepository(ITimeSeriesRepository):
                 uncertain_count INTEGER,
                 duration_avg_ms INTEGER,
                 mode VARCHAR DEFAULT 'LIVE',
+                session_id VARCHAR,
+                stored_at TIMESTAMP
+            )
+            """
+        )
+        self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS piece_metrics (
+                source_id VARCHAR,
+                result VARCHAR,
+                defect_class VARCHAR,
+                granularity VARCHAR,
+                start_time TIMESTAMP,
+                end_time TIMESTAMP,
+                count INTEGER,
+                mode VARCHAR,
                 session_id VARCHAR,
                 stored_at TIMESTAMP
             )
@@ -173,6 +191,34 @@ class DuckDBTimeSeriesRepository(ITimeSeriesRepository):
                 metric.count,
                 metric.uncertain_count,
                 metric.duration_avg_ms,
+                mode,
+                session_id,
+                self._clock(),
+            ],
+        )
+
+    def save_piece_metric(
+        self,
+        metric: PieceMetric,
+        granularity: str,
+        mode: str = LIVE,
+        session_id: str | None = None,
+    ) -> None:
+        self._connection.execute(
+            """
+            INSERT INTO piece_metrics
+                (source_id, result, defect_class, granularity, start_time, end_time,
+                 count, mode, session_id, stored_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                metric.source_id,
+                metric.result,
+                metric.defect_class,
+                granularity,
+                metric.window.start_time,
+                metric.window.end_time,
+                metric.count,
                 mode,
                 session_id,
                 self._clock(),
@@ -292,13 +338,48 @@ class DuckDBTimeSeriesRepository(ITimeSeriesRepository):
             for row in rows
         ]
 
+    def query_piece_series(
+        self,
+        window: TimeWindow,
+        granularity: str,
+        source_id: str | None = None,
+        result: str | None = None,
+        defect_class: str | None = None,
+        mode: str = LIVE,
+    ) -> list[PieceMetric]:
+        rows = self._connection.execute(
+            """
+            SELECT source_id, result, defect_class, start_time, end_time, count
+            FROM piece_metrics
+            WHERE granularity = ? AND mode = ? AND start_time >= ? AND end_time <= ?
+                AND (? IS NULL OR source_id = ?)
+                AND (? IS NULL OR result = ?)
+                AND (? IS NULL OR defect_class = ?)
+            ORDER BY start_time, source_id, result, defect_class NULLS FIRST
+            """,
+            [
+                granularity, mode, window.start_time, window.end_time,
+                source_id, source_id, result, result, defect_class, defect_class,
+            ],
+        ).fetchall()
+        return [
+            PieceMetric(
+                source_id=row[0],
+                result=row[1],
+                defect_class=row[2],
+                window=TimeWindow(start_time=row[3], end_time=row[4]),
+                count=row[5],
+            )
+            for row in rows
+        ]
+
     def delete_live_metrics_before(self, granularity: str, cutoff: datetime) -> int:
         return sum(
             self._delete(
                 f"DELETE FROM {table} WHERE mode = ? AND granularity = ? AND end_time < ?",
                 [LIVE, granularity, cutoff],
             )
-            for table in ("occupancy_metrics", "event_metrics")
+            for table in METRIC_TABLES
         )
 
     def delete_live_presence_before(self, cutoff: datetime) -> int:
@@ -310,7 +391,7 @@ class DuckDBTimeSeriesRepository(ITimeSeriesRepository):
     def delete_replay_stored_before(self, cutoff: datetime) -> int:
         return sum(
             self._delete(f"DELETE FROM {table} WHERE mode <> ? AND stored_at < ?", [LIVE, cutoff])
-            for table in ("occupancy_metrics", "event_metrics", "presence_cells")
+            for table in (*METRIC_TABLES, "presence_cells")
         )
 
     def _delete(self, statement: str, parameters: list) -> int:

@@ -34,6 +34,16 @@ class InvalidEventMetricError(DomainError):
     incoerentes."""
 
 
+class InvalidPieceDetectionError(DomainError):
+    """Lançado quando uma detecção de peça do I8 tem result fora do enum, defect_class
+    em resultado que não é NON_CONFORMING, ids vazios ou números fora do contrato."""
+
+
+class InvalidPieceMetricError(DomainError):
+    """Lançado quando uma métrica de peças tem source_id vazio, result fora do enum ou
+    contagem negativa."""
+
+
 class InvalidSessionError(DomainError):
     """Lançado quando um início de sessão (ods.session.started) ou um estado de replay
     (ods.p6.replay.state) tem modo, estado ou valores fora do contrato."""
