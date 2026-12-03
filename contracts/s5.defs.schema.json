@@ -134,6 +134,26 @@
         "duration_avg_ms": { "$ref": "#/$defs/count" }
       },
       "additionalProperties": false
+    },
+    "pieceResult": { "enum": ["CONFORMING", "NON_CONFORMING", "ANOMALY", "UNCERTAIN"] },
+    "pieceMetricsPayload": {
+      "description": "Detecções de peças analisadas pelo I8 (ods.i8.piece_analysis) em uma janela fechada, por câmera, resultado e classe de defeito. É o item das séries PIECE. count conta mensagens do I8, que são detecções por quadro, e não peças distintas. defect_class só aparece com result NON_CONFORMING.",
+      "type": "object",
+      "required": [
+        "source_id", "result", "window_start_at", "window_end_at", "granularity", "count"
+      ],
+      "properties": {
+        "source_id": { "$ref": "#/$defs/nonEmptyString" },
+        "result": { "$ref": "#/$defs/pieceResult" },
+        "defect_class": { "$ref": "#/$defs/nonEmptyString" },
+        "window_start_at": { "$ref": "#/$defs/datetime" },
+        "window_end_at": { "$ref": "#/$defs/datetime" },
+        "granularity": { "$ref": "#/$defs/granularity" },
+        "count": { "$ref": "#/$defs/count" }
+      },
+      "if": { "required": ["defect_class"] },
+      "then": { "properties": { "result": { "const": "NON_CONFORMING" } } },
+      "additionalProperties": false
     }
   }
 }

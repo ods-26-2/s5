@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:ods:s5:ods.s5.metrics.reply",
   "title": "ods.s5.metrics.reply",
-  "description": "Reply do S5 a ods.s5.metrics.query. Perfil RPL; correlation_id é o message_id da consulta. A série vem em ordem cronológica, com no máximo 1000 pontos. Versão 1.1: com profile na consulta, traz também o perfil de atividade por hora do dia (0–23), dia da semana (1 = segunda … 7 = domingo) ou dia do mês (1–31), no fuso pedido, e o bucket de pico (null se não houve atividade).",
+  "description": "Reply do S5 a ods.s5.metrics.query. Perfil RPL; correlation_id é o message_id da consulta. A série vem em ordem cronológica, com no máximo 1000 pontos. Versão 1.1: com profile na consulta, traz também o perfil de atividade por hora do dia (0–23), dia da semana (1 = segunda … 7 = domingo) ou dia do mês (1–31), no fuso pedido, e o bucket de pico (null se não houve atividade). Versão 1.2: itens da série PIECE (pieceMetricsPayload) e, no perfil, buckets com bucket, windows e count.",
   "allOf": [
     {
       "$ref": "urn:ods:s5:defs#/$defs/rpl"
@@ -37,6 +37,9 @@
                   },
                   {
                     "$ref": "urn:ods:s5:defs#/$defs/eventMetricsPayload"
+                  },
+                  {
+                    "$ref": "urn:ods:s5:defs#/$defs/pieceMetricsPayload"
                   }
                 ]
               }
@@ -125,6 +128,28 @@
                             "$ref": "urn:ods:s5:defs#/$defs/count"
                           },
                           "uncertain_count": {
+                            "$ref": "urn:ods:s5:defs#/$defs/count"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "bucket",
+                          "windows",
+                          "count"
+                        ],
+                        "properties": {
+                          "bucket": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 31
+                          },
+                          "windows": {
+                            "$ref": "urn:ods:s5:defs#/$defs/count"
+                          },
+                          "count": {
                             "$ref": "urn:ods:s5:defs#/$defs/count"
                           }
                         },

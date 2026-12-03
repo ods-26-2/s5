@@ -2,12 +2,14 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from src.application.use_cases.ingest_envelope_use_case import IngestedMessage
+from src.domain.entities.piece_detection import PieceDetection
 from src.domain.entities.position_sample import PositionSample
 from src.domain.entities.qualified_event import QualifiedEvent
 from src.domain.entities.replay_state import ReplayState
 from src.domain.entities.session_start import LIVE, SessionStart
 from src.domain.entities.zone_occupancy_sample import ZoneOccupancySample
 from src.domain.entities.zone_transition import ZoneTransition
+from src.domain.services.piece_counter import PieceCounter
 from src.domain.services.presence_accumulator import PresenceAccumulator
 
 
@@ -42,7 +44,7 @@ class MetricsBuffer:
 
     Cada ods.session.started reinicia o estado (Especificação 1.0, seção 7): o que foi
     recebido na sessão anterior é descartado e mensagens atrasadas dela são ignoradas.
-    Mensagens de S1 e S2 podem chegar antes do anúncio da sessão, porque os tópicos são
+    Mensagens de S1, S2 e I8 podem chegar antes do anúncio da sessão, porque os tópicos são
     independentes; nesse caso a sessão é adotada como LIVE e o anúncio, quando chegar,
     só completa o modo e o início, sem descartar o que já foi recebido.
     """
@@ -53,6 +55,7 @@ class MetricsBuffer:
     zones: dict[str, ZoneContext] = field(default_factory=dict)
     rules_versions: dict[str, str] = field(default_factory=dict)
     presence: PresenceAccumulator = field(default_factory=PresenceAccumulator)
+    pieces: PieceCounter = field(default_factory=PieceCounter)
     session: SessionClock | None = None
     ended_sessions: set[str] = field(default_factory=set)
     session_modes: dict[str, str] = field(default_factory=dict)
@@ -90,6 +93,9 @@ class MetricsBuffer:
         if isinstance(message, PositionSample):
             self.presence.observe(message)
             return True
+        if isinstance(message, PieceDetection):
+            self.pieces.observe(message)
+            return True
         if isinstance(message, QualifiedEvent):
             self.events.append(message)
             if envelope.artifact_version:
@@ -126,6 +132,7 @@ class MetricsBuffer:
 
         active_ids = {e.event_id for e in self.events if e.occurred_at >= before}
         self.events = [e for e in self.events if e.event_id in active_ids]
+        self.pieces.prune(before)
 
     def _start_session(self, start: SessionStart) -> None:
         if start.previous_session_id:
@@ -153,4 +160,5 @@ class MetricsBuffer:
         self.transitions = []
         self.samples = []
         self.events = []
+        self.pieces.clear()
         self.session = clock

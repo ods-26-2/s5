@@ -1,5 +1,6 @@
 from src.domain.entities.event_metric import EventMetric
 from src.domain.entities.occupancy_metric import OccupancyMetric
+from src.domain.entities.piece_metric import PieceMetric
 from src.domain.entities.session_start import LIVE
 from src.domain.services.presence_accumulator import PresenceKey
 from src.domain.repositories.i_time_series_repository import ITimeSeriesRepository
@@ -13,6 +14,7 @@ class FakeTimeSeriesRepository(ITimeSeriesRepository):
         self.saved_metrics: list[tuple[OccupancyMetric, str]] = []
         self.saved_modes: list[tuple[str, str | None]] = []
         self.saved_event_metrics: list[tuple[EventMetric, str]] = []
+        self.saved_piece_metrics: list[tuple[PieceMetric, str]] = []
         self.saved_presence: list[tuple[PresenceKey, float, str]] = []
         self.purge_calls: list[tuple[str, str | None, object]] = []
 
@@ -26,6 +28,11 @@ class FakeTimeSeriesRepository(ITimeSeriesRepository):
         self, metric: EventMetric, granularity: str, mode: str = LIVE, session_id: str | None = None
     ) -> None:
         self.saved_event_metrics.append((metric, granularity))
+
+    def save_piece_metric(
+        self, metric: PieceMetric, granularity: str, mode: str = LIVE, session_id: str | None = None
+    ) -> None:
+        self.saved_piece_metrics.append((metric, granularity))
 
     def save_presence(self, cells: list[tuple[PresenceKey, float, str]]) -> None:
         self.saved_presence.extend(cells)
@@ -58,6 +65,18 @@ class FakeTimeSeriesRepository(ITimeSeriesRepository):
             metric
             for metric, saved_granularity in self.saved_event_metrics
             if saved_granularity == granularity and event_type in (None, metric.event_type)
+        ]
+
+    def query_piece_series(
+        self, window, granularity, source_id=None, result=None, defect_class=None, mode=LIVE
+    ):
+        return [
+            metric
+            for metric, saved_granularity in self.saved_piece_metrics
+            if saved_granularity == granularity
+            and source_id in (None, metric.source_id)
+            and result in (None, metric.result)
+            and defect_class in (None, metric.defect_class)
         ]
 
     def delete_live_metrics_before(self, granularity, cutoff):

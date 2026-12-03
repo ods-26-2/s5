@@ -256,3 +256,41 @@ def test_varias_threads_podem_gravar_e_ler_no_mesmo_repositorio():
     day = TimeWindow(start_time=base_time, end_time=base_time + timedelta(days=1))
     assert failures == []
     assert len(repository.query_zone_series(day, "1m")) == 200
+
+
+def test_deve_persistir_consultar_e_expurgar_metricas_de_pecas():
+    from src.domain.entities.piece_metric import PieceMetric
+
+    stored_at = datetime(2026, 12, 2, 15)
+    repository = DuckDBTimeSeriesRepository(":memory:", clock=lambda: stored_at)
+    base = datetime(2026, 12, 2, 14)
+    window = TimeWindow(start_time=base, end_time=base + timedelta(minutes=15))
+    for source_id, result, defect_class, count in (
+        ("cam-linha1", "NON_CONFORMING", "FURADO", 3),
+        ("cam-linha1", "CONFORMING", None, 40),
+        ("cam-linha1", "NON_CONFORMING", "AMASSADO", 2),
+        ("cam-linha2", "ANOMALY", None, 1),
+    ):
+        repository.save_piece_metric(
+            PieceMetric(source_id=source_id, result=result, window=window, count=count, defect_class=defect_class),
+            "15m",
+        )
+    repository.save_piece_metric(
+        PieceMetric(source_id="cam-linha1", result="CONFORMING", window=window, count=99), "15m", mode="REPLAY"
+    )
+    hour = TimeWindow(start_time=base, end_time=base + timedelta(hours=1))
+
+    everything = repository.query_piece_series(hour, "15m")
+    assert [(m.source_id, m.result, m.defect_class, m.count) for m in everything] == [
+        ("cam-linha1", "CONFORMING", None, 40),
+        ("cam-linha1", "NON_CONFORMING", "AMASSADO", 2),
+        ("cam-linha1", "NON_CONFORMING", "FURADO", 3),
+        ("cam-linha2", "ANOMALY", None, 1),
+    ]
+    assert [m.count for m in repository.query_piece_series(hour, "15m", source_id="cam-linha1", result="NON_CONFORMING")] == [2, 3]
+    assert [m.count for m in repository.query_piece_series(hour, "15m", defect_class="FURADO")] == [3]
+    assert [m.count for m in repository.query_piece_series(hour, "15m", mode="REPLAY")] == [99]
+
+    assert repository.delete_live_metrics_before("15m", base + timedelta(minutes=15, seconds=1)) == 4
+    assert repository.delete_replay_stored_before(stored_at + timedelta(seconds=1)) == 1
+    assert repository.query_piece_series(hour, "15m") == []

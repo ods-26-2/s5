@@ -13,6 +13,7 @@ from tests.fixtures.spec_examples import (
     heatmap_query,
     in_session,
     metrics_query,
+    piece_analysis,
     position,
     qualified_event,
     zone_occupancy,
@@ -135,7 +136,59 @@ def test_reply_com_perfil_de_pico_segue_o_contrato_1_1():
     bus.publish("ods.s5.metrics.query", query)
 
     [reply] = replies
-    assert reply["schema_version"] == "1.1"
+    assert reply["schema_version"] == "1.2"
     assert reply["payload"]["profile"] == {
         "by": "DAY_OF_WEEK", "timezone": "America/Sao_Paulo", "peak_bucket": None, "buckets": [],
     }
+
+
+def test_pecas_do_i8_viram_serie_piece_por_hora():
+    bus = InMemoryB3EventConsumer()
+    ticks = iter([datetime(2026, 9, 23, 14, 29, 30), datetime(2026, 9, 23, 15, 0, 3)])
+    service = build_s5(
+        bus, bus, DuckDBTimeSeriesRepository(":memory:"), clock=lambda: next(ticks), on_contract_violation=_fail
+    )
+    replies = []
+    bus.subscribe("ods.s5.metrics.reply", replies.append)
+    bus.start()
+
+    service.worker.run()
+    for index, (result, defect_class, captured_at) in enumerate(
+        [
+            ("NON_CONFORMING", "AMASSADO", "2026-09-23T14:29:59.796Z"),
+            ("NON_CONFORMING", "FURADO_AMASSADO", "2026-09-23T14:31:10.000Z"),
+            ("CONFORMING", None, "2026-09-23T14:31:10.033Z"),
+            ("CONFORMING", None, "2026-09-23T14:59:59.999Z"),
+            ("UNCERTAIN", None, "2026-09-23T14:45:00.000Z"),
+        ]
+    ):
+        bus.publish(
+            "ods.i8.piece_analysis",
+            piece_analysis(f"4a5b6c7d-0000-4000-8000-{index:012d}", result, defect_class, captured_at),
+        )
+    service.worker.run()
+    query = metrics_query()
+    query["schema_version"] = "1.2"
+    query["payload"] = {
+        "metric": "PIECE",
+        "period_start_at": "2026-09-23T14:00:00.000Z",
+        "period_end_at": "2026-09-23T15:00:00.000Z",
+        "granularity": "1h",
+        "source_id": "cam-linha1",
+        "profile": "HOUR_OF_DAY",
+        "timezone": "America/Sao_Paulo",
+    }
+    bus.publish("ods.s5.metrics.query", query)
+
+    [reply] = replies
+    assert reply["schema_version"] == "1.2"
+    assert reply["payload"]["status"] == "OK"
+    assert [
+        (item["result"], item.get("defect_class"), item["count"]) for item in reply["payload"]["series"]
+    ] == [
+        ("CONFORMING", None, 2),
+        ("NON_CONFORMING", "AMASSADO", 1),
+        ("NON_CONFORMING", "FURADO_AMASSADO", 1),
+        ("UNCERTAIN", None, 1),
+    ]
+    assert reply["payload"]["profile"]["buckets"] == [{"bucket": 11, "windows": 1, "count": 5}]

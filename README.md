@@ -2,7 +2,7 @@
 
 > Componente da **Camada 3 (Serviço)** do Squad **MOD-2** (Mídia, Métricas e Interfaces) no projeto **ODS 2026/2**.
 
-O serviço **S5** transforma o que o S1 e o S2 publicam (arquitetura 6c, Especificação de interfaces 1.0) em dados agregados **no tempo** (tempo de permanência, ocupação, entradas, eventos por tipo) e **no espaço** (segundos de presença por célula, em metros quando a câmera tem calibração do I3 e em pixels quando não tem). As métricas são persistidas em um armazenamento analítico colunar (**DuckDB**), publicadas no barramento B3 ao fechar cada janela e consultadas pelas aplicações por request/reply (`ods.s5.metrics.query` e `ods.s5.heatmap.query`).
+O serviço **S5** transforma o que o S1, o S2 e o I8 publicam (arquitetura 6c, Especificação de interfaces 1.0) em dados agregados **no tempo** (tempo de permanência, ocupação, entradas, eventos por tipo, peças analisadas por resultado e defeito) e **no espaço** (segundos de presença por célula, em metros quando a câmera tem calibração do I3 e em pixels quando não tem). As métricas são persistidas em um armazenamento analítico colunar (**DuckDB**), publicadas no barramento B3 ao fechar cada janela e consultadas pelas aplicações por request/reply (`ods.s5.metrics.query` e `ods.s5.heatmap.query`).
 
 ---
 
@@ -65,8 +65,8 @@ Conforme definido em [`docs/responsability.md`](../docs/responsability.md):
 
 | Submódulo | Funcionalidade | Padrão / Arquitetura | Responsável |
 | :--- | :--- | :--- | :--- |
-| **S5.1 — Ingestor de Eventos B3** | Consumo Pub/Sub do B3, leitura do envelope comum, deduplicação por `message_id` e conversão de `ods.s1.zone_transition`, `ods.s1.zone_occupancy`, `ods.s1.position`, `ods.s2.event`, `ods.s2.entity`, `ods.session.started` e `ods.p6.replay.state`; reinício do estado a cada sessão. | Event Consumer + Deduplicator | Rafael Castro |
-| **S5.2 — Motor de Agregação** | Métricas por zona (permanência, pico e média de ocupação, entradas) e por tipo de evento em janelas alinhadas de 1m, 15m, 1h e 1d, publicadas em `ods.s5.zone_metrics` e `ods.s5.event_metrics`. | Time Window Engine + Aggregator Strategy | Rafael Castro |
+| **S5.1 — Ingestor de Eventos B3** | Consumo Pub/Sub do B3, leitura do envelope comum, deduplicação por `message_id` e conversão de `ods.s1.zone_transition`, `ods.s1.zone_occupancy`, `ods.s1.position`, `ods.s2.event`, `ods.s2.entity`, `ods.i8.piece_analysis`, `ods.session.started` e `ods.p6.replay.state`; reinício do estado a cada sessão. | Event Consumer + Deduplicator | Rafael Castro |
+| **S5.2 — Motor de Agregação** | Métricas por zona (permanência, pico e média de ocupação, entradas) e por tipo de evento em janelas alinhadas de 1m, 15m, 1h e 1d, publicadas em `ods.s5.zone_metrics` e `ods.s5.event_metrics`; contagem das peças do I8 por câmera, resultado e defeito, só gravada. | Time Window Engine + Aggregator Strategy | Rafael Castro |
 | **S5.3 — Mapa de Calor e Consultas** | Segundos de presença por célula a partir de `ods.s1.position`; respostas a `ods.s5.metrics.query` e `ods.s5.heatmap.query`. | Presence Accumulator + Request/Reply | Rafael Castro |
 | **S5.4 — Time-Series Store (DuckDB)** | Armazenamento colunar das métricas e da presença, separado por modo LIVE/REPLAY, e consultas SQL de séries temporais. | DuckDB Repository | Rafael Castro |
 
@@ -76,7 +76,8 @@ Conforme definido em [`docs/responsability.md`](../docs/responsability.md):
 
 ```text
 Barramento B3 (ods.s1.zone_transition, ods.s1.zone_occupancy, ods.s1.position,
-              ods.s2.event, ods.s2.entity, ods.session.started, ods.p6.replay.state)
+              ods.s2.event, ods.s2.entity, ods.i8.piece_analysis, ods.session.started,
+              ods.p6.replay.state)
   └─> subscribe_s5(consumer, handler) — um tópico por schema        (S5.1)
         └─> HandleBusMessageUseCase.execute(message)
               IngestEnvelopeUseCase → Envelope + objeto de domínio do schema
@@ -87,13 +88,14 @@ Barramento B3 (ods.s1.zone_transition, ods.s1.zone_occupancy, ods.s1.position,
         ZoneOccupancyAggregationStrategy → OccupancyMetric por zona
         EventMetricsAggregation → EventMetric por tipo de evento
         persiste e publica ods.s5.zone_metrics / ods.s5.event_metrics
+        PieceCounter.aggregate → PieceMetric por câmera, resultado e defeito (só persiste)
         PresenceAccumulator.drain → presença dos minutos fechados
   └─> ods.s1.position → PresenceAccumulator.observe                (S5.3)
         segundos por célula fina (0,1 m ou 10 px) e minuto
   └─> ods.s5.metrics.query / ods.s5.heatmap.query → AnswerQueryUseCase  (S5.3)
         QueryMetricsUseCase · QueryHeatmapUseCase → reply em ods.s5.*.reply
   └─> DuckDBTimeSeriesRepository                                   (S5.4)
-        tabelas occupancy_metrics / event_metrics / presence_cells
+        tabelas occupancy_metrics / event_metrics / piece_metrics / presence_cells
   └─> GET /api/v5/metrics · GET /api/v5/heatmap                    (depuração)
 ```
 
@@ -124,14 +126,14 @@ Barramento B3 (ods.s1.zone_transition, ods.s1.zone_occupancy, ods.s1.position,
 ```
 
 **Processamento** (`IngestEnvelopeUseCase`):
-- Schema fora de `ods.s1.zone_transition`, `ods.s1.zone_occupancy`, `ods.s1.position`, `ods.s2.event`, `ods.s2.entity`, `ods.session.started` e `ods.p6.replay.state` → `UnsupportedSchemaError`.
-- `parse_envelope` exige os seis campos fixos e os do perfil do schema: EV-SINAL nas mensagens do S1 (`captured_at`, `source_id`, `session_id`, `sequence`, `artifact_version`) e EV-SERVIÇO no `ods.s2.event` (`captured_at`, `session_id`, `sequence`). `ods.session.started` e `ods.p6.replay.state` usam EV-SINAL sem `artifact_version`; `source_id` não é exigido neles porque P6 reproduz várias fontes, listadas em `sources`. Marcos de tempo precisam de fuso (`Z`) e são convertidos para UTC sem `tzinfo`, convenção de todo o S5. Campo ausente ou com formato inválido → `MalformedEventEnvelopeError`.
+- Schema fora de `ods.s1.zone_transition`, `ods.s1.zone_occupancy`, `ods.s1.position`, `ods.s2.event`, `ods.s2.entity`, `ods.i8.piece_analysis`, `ods.session.started` e `ods.p6.replay.state` → `UnsupportedSchemaError`.
+- `parse_envelope` exige os seis campos fixos e os do perfil do schema: EV-SINAL nas mensagens do S1 e no `ods.i8.piece_analysis` (`captured_at`, `source_id`, `session_id`, `sequence`, `artifact_version`) e EV-SERVIÇO no `ods.s2.event` (`captured_at`, `session_id`, `sequence`). `ods.session.started` e `ods.p6.replay.state` usam EV-SINAL sem `artifact_version`; `source_id` não é exigido neles porque P6 reproduz várias fontes, listadas em `sources`. Marcos de tempo precisam de fuso (`Z`) e são convertidos para UTC sem `tzinfo`, convenção de todo o S5. Campo ausente ou com formato inválido → `MalformedEventEnvelopeError`.
 - `MessageDeduplicator` descarta mensagens cujo `message_id` já foi aceito (regra 7) e retorna `None`. O id só é registrado depois que a mensagem é aceita.
 - `schema_version` com MAJOR diferente de `1` → `UnsupportedSchemaVersionError`; qualquer MINOR do MAJOR 1 é aceito (regra 8).
 
 Não há debounce nem histerese no S5: na 6c, a histerese é do S1, configurada pelo artefato ZONES, e a transição já chega confirmada.
 
-**Saída:** `IngestedMessage` com o envelope e um `ZoneTransition`, `ZoneOccupancySample`, `PositionSample`, `QualifiedEvent`, `SessionStart` ou `ReplayState`, ou `None` quando a mensagem é repetida. `subscribe_s5` assina um tópico por schema; uma mensagem fora do contrato é registrada em log e descartada, sem interromper as seguintes.
+**Saída:** `IngestedMessage` com o envelope e um `ZoneTransition`, `ZoneOccupancySample`, `PositionSample`, `QualifiedEvent`, `PieceDetection`, `SessionStart` ou `ReplayState`, ou `None` quando a mensagem é repetida. `subscribe_s5` assina um tópico por schema; uma mensagem fora do contrato é registrada em log e descartada, sem interromper as seguintes.
 
 **Artefatos** (`ArtifactCatalog`, Especificação 1.0, seção 8): o S5 usa dois.
 
@@ -142,7 +144,7 @@ Os artefatos fixados na build são carregados na partida, a partir dos arquivos 
 
 **Sessões** (`MetricsBuffer`): a camada 3 reinicia o estado a cada `ods.session.started` (Especificação 1.0, seção 7).
 - Uma sessão nova descarta as transições, amostras e eventos da anterior. Mensagens atrasadas da sessão encerrada, ou da `previous_session_id` anunciada, são ignoradas.
-- Os tópicos são independentes, então mensagens do S1 e do S2 podem chegar antes do anúncio da sessão. Nesse caso a sessão é adotada como `LIVE`, com início no primeiro `captured_at` recebido. O anúncio, quando chega, só completa o modo e o início, sem descartar o que já foi recebido.
+- Os tópicos são independentes, então mensagens do S1, do S2 e do I8 podem chegar antes do anúncio da sessão. Nesse caso a sessão é adotada como `LIVE`, com início no primeiro `captured_at` recebido. O anúncio, quando chega, só completa o modo e o início, sem descartar o que já foi recebido.
 - `ods.p6.replay.state` não vira métrica: ele só faz andar o relógio de captura da sessão de replay.
 
 **Barramento:** dois adaptadores implementam os contratos `B3EventConsumer` e `IEventPublisher`.
@@ -174,7 +176,14 @@ Sem posição salva, o grupo Kafka começa em `latest`: o S5 acompanha o present
 - `uncertain_count`: desses, os que estavam `UNCERTAIN` na última publicação anterior ao fim da janela;
 - `duration_avg_ms`: média do `duration_ms` dos eventos `ENDED` na janela.
 
-**Saída:** cada métrica é persistida no DuckDB e publicada com o envelope EV-SERVIÇO (`producer: "S5"`, `captured_at` = fim da janela, `sequence` por sessão). `source_id` e `artifact_version` (versão de ZONES) vêm das últimas mensagens do S1 da zona; em `event_metrics`, `artifact_version` é a versão das regras do S2. Exemplo de `ods.s5.zone_metrics`:
+**Peças analisadas pelo I8** (`PieceCounter`), uma métrica por `(source_id, result, defect_class)` com detecções na janela:
+- cada mensagem de `ods.i8.piece_analysis` é uma detecção do I1 em um quadro, e não uma peça: a mesma caixa passa por vários quadros e gera várias mensagens. O I8 não tem `piece_id`, então o S5 conta mensagens;
+- `result` é `CONFORMING`, `NON_CONFORMING`, `ANOMALY` ou `UNCERTAIN`; `defect_class` (`AMASSADO`, `FURADO`, `FURADO_AMASSADO`) só existe em `NON_CONFORMING`. Detecção com `defect_class` em outro resultado é recusada;
+- `source_id` identifica a câmera e, com ela, a estação (ex.: `cam-linha1`);
+- as detecções são contadas por minuto de `captured_at`, e cada janela soma os seus minutos. O I8 publica dezenas de mensagens por segundo por câmera, e guardar cada uma até a janela de 1d fechar ocuparia a memória;
+- as métricas de peças são só gravadas, para a consulta `PIECE`. Nenhuma aplicação assina um tópico de métricas de peças, então o S5 não publica nada novo.
+
+**Saída:** cada métrica de zona e de evento é persistida no DuckDB e publicada com o envelope EV-SERVIÇO (`producer: "S5"`, `captured_at` = fim da janela, `sequence` por sessão). `source_id` e `artifact_version` (versão de ZONES) vêm das últimas mensagens do S1 da zona; em `event_metrics`, `artifact_version` é a versão das regras do S2. Exemplo de `ods.s5.zone_metrics`:
 
 ```json
 {
@@ -231,7 +240,14 @@ Consulta com `space_id` + `cell_size_m`, ou `source_id` + `cell_size_px` em inst
 ```
 
 - `metric` `ZONE` devolve itens no formato de `ods.s5.zone_metrics`; `EVENT` devolve no formato de `ods.s5.event_metrics`, filtrando por `event_type`, `zone_id` e `class`, todos opcionais.
-- **Horário de pico** (versão 1.1, campos opcionais): com `profile` em `HOUR_OF_DAY`, `DAY_OF_WEEK` ou `DAY_OF_MONTH`, a reply traz também `profile`, com os totais da série por hora do dia (0–23), dia da semana (1 = segunda … 7 = domingo) ou dia do mês (1–31) e o `peak_bucket`, o de maior movimento (`null` sem atividade). `timezone` é um fuso IANA, como `America/Sao_Paulo`, com UTC como padrão: a mesma janela pode cair em outro dia no fuso local. `HOUR_OF_DAY` exige granularidade de até 1h. A reply sai com `schema_version` `1.1`.
+- **Peças do I8** (versão 1.2): `metric` `PIECE` devolve a contagem de detecções por câmera, resultado e defeito, filtrando por `source_id`, `result` e `defect_class`, todos opcionais. Cada item traz `source_id`, `result`, `defect_class` (só em `NON_CONFORMING`), a janela e `count`. Os filtros de uma métrica não valem nas outras (`zone_id` em `PIECE`, `source_id` em `EVENT`…) e, como `defect_class` com `result` diferente de `NON_CONFORMING`, dão `INVALID_QUERY`. Com `profile`, os buckets trazem `bucket`, `windows` e `count`.
+
+```json
+{ "metric": "PIECE", "source_id": "cam-linha1", "result": "NON_CONFORMING",
+  "period_start_at": "2026-12-02T14:00:00.000Z", "period_end_at": "2026-12-02T15:00:00.000Z",
+  "granularity": "15m" }
+```
+- **Horário de pico** (versão 1.1, campos opcionais): com `profile` em `HOUR_OF_DAY`, `DAY_OF_WEEK` ou `DAY_OF_MONTH`, a reply traz também `profile`, com os totais da série por hora do dia (0–23), dia da semana (1 = segunda … 7 = domingo) ou dia do mês (1–31) e o `peak_bucket`, o de maior movimento (`null` sem atividade). `timezone` é um fuso IANA, como `America/Sao_Paulo`, com UTC como padrão: a mesma janela pode cair em outro dia no fuso local. `HOUR_OF_DAY` exige granularidade de até 1h.
 - Em `ZONE`, `class` é aceito mas não restringe a série. As métricas por zona somam as classes que a zona conta, definidas no artefato ZONES, e os itens saem sem o campo `class`.
 - A série vem em ordem cronológica, com no máximo 1000 pontos. Período com mais de 1000 janelas da granularidade pedida → `PERIOD_TOO_LONG`.
 - Zona sem nenhuma métrica gravada → `UNKNOWN_ZONE`. Campo ausente ou inválido → `INVALID_QUERY`.
@@ -242,6 +258,7 @@ Consulta com `space_id` + `cell_size_m`, ou `source_id` + `cell_size_px` em inst
 - A reply sai em `ods.s5.metrics.reply` ou `ods.s5.heatmap.reply`, com o perfil RPL: `correlation_id` é o `message_id` da consulta, e o payload traz `status` `OK`, ou `ERROR` com `error {code, message}`.
 - Consultas não alteram estado, então uma consulta repetida é respondida de novo, em vez de descartada.
 - As consultas leem só métricas `LIVE`.
+- `ods.s5.metrics.reply` sai com `schema_version` `1.2`.
 
 ## 🗄️ S5.4 — Time-Series Store (DuckDB)
 
@@ -251,6 +268,7 @@ Consulta com `space_id` + `cell_size_m`, ou `source_id` + `cell_size_px` em inst
 | :--- | :--- |
 | `occupancy_metrics` | `zone_id`, `granularity`, `start_time`, `end_time`, `dwell_time_avg`, `occupancy_peak`, `total_count`, `occupancy_avg`, `mode`, `session_id`, `stored_at` |
 | `event_metrics` | `event_type`, `zone_id`, `object_class`, `granularity`, `start_time`, `end_time`, `count`, `uncertain_count`, `duration_avg_ms`, `mode`, `session_id`, `stored_at` |
+| `piece_metrics` | `source_id`, `result`, `defect_class`, `granularity`, `start_time`, `end_time`, `count`, `mode`, `session_id`, `stored_at` |
 | `presence_cells` | `mode`, `session_id`, `space_kind`, `space_key`, `object_class`, `cell_x`, `cell_y`, `bucket_start`, `seconds`, `stored_at` |
 
 Os nomes de coluna são internos. Para fora, por barramento ou pela API de depuração, as métricas saem sempre com os campos da Especificação 1.0 (`dwell_avg_s`, `window_start_at` etc.).
@@ -422,7 +440,7 @@ bash scripts/demo_local.sh
 | Artefatos | ZONES e CALIBRATION carregados na partida e por `ods.artifact.published`/`ods.i3.calibration`, com conferência de hash e recusa de caminhos fora do diretório |
 | Kafka | Leitura, publicação e consulta contra Kafka 3.9 local em Docker, inclusive com o serviço rodando e janela fechada pelo relógio real. Ainda não testado no broker compartilhado do projeto |
 | Invariantes de domínio | Janelas invertidas, IDs vazios, contagens negativas, enums fora do contrato, coordenadas não finitas, envelopes fora do contrato e `EXIT` sem `dwell_s` lançam exceções específicas de `DomainError` |
-| Contrato de entrada | Exemplos de `ods.s1.zone_transition`, `ods.s1.zone_occupancy`, `ods.s1.position`, `ods.s2.event`, `ods.session.started` e `ods.p6.replay.state` da Especificação 1.0, deduplicação por `message_id` e regra de MAJOR.MINOR |
+| Contrato de entrada | Exemplos de `ods.s1.zone_transition`, `ods.s1.zone_occupancy`, `ods.s1.position`, `ods.s2.event`, `ods.session.started` e `ods.p6.replay.state` da Especificação 1.0 e de `ods.i8.piece_analysis` do contrato do I8, deduplicação por `message_id` e regra de MAJOR.MINOR |
 | Contrato de saída | `ods.s5.zone_metrics` e `ods.s5.event_metrics` com envelope EV-SERVIÇO; fluxo de ponta a ponta pelo barramento em memória |
 | Sessão e replay | Reinício do estado por `ods.session.started`, relógio de captura em replay, pausa, `LOOP` com nova sessão e separação LIVE/REPLAY no DuckDB |
 | Consultas | `ods.s5.metrics.query` e `ods.s5.heatmap.query` com os exemplos da especificação, códigos de erro, reply RPL e ciclo completo pelo barramento em memória |
